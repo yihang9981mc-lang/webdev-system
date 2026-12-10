@@ -2,20 +2,36 @@
 
 学校 Web Dev 课外小组的学习与活动空间。学生可以查看公告和课业、提交作品、查看评分并联系组员；教师可以发布公告和课业、评分及管理成员身份。所有账号都能在“账号设置”验证当前密码后修改姓名和密码。
 
-## 本地启动
+## 免费部署（Render + Neon）
 
-1. 安装 Node.js 20 或更新版本。
-2. 安装依赖：`npm install`
-3. 在项目根目录创建 `.env`：
+GitHub 保存代码，Render 免费 Web Service 运行 Node.js，Neon 免费 PostgreSQL 保存账号和网站内容。免费 Render 服务闲置后会休眠，唤醒需要一点时间；数据库单独保存在 Neon。
 
-   ```env
-   PORT=3000
-   DB_FILE=./database.db
-   SESSION_SECRET=换成一段随机且保密的长字符串
-   INITIAL_TEACHER_ID=教师的学号
-   ```
+1. 在 [Neon](https://neon.com/) 创建 PostgreSQL 项目，建议选离学校较近的区域。
+2. 在 Neon 项目的连接详情中复制 PostgreSQL **pooled connection string**。连接串是密钥，不要贴进 GitHub 或聊天。
+3. 在 [Render](https://render.com/) 选择 **New → Web Service**，连接 GitHub 仓库 `yihang9981mc-lang/webdev-system`。
+4. 选择 Free 实例，构建命令填 `npm install`，启动命令填 `npm start`。
+5. 添加下列环境变量：
 
-4. 启动：`npm start`，然后访问 `http://localhost:3000`。
-5. 先用 `INITIAL_TEACHER_ID` 对应的学号注册账号。启动时系统会把这个账号设为教师；部署环境请设置随机的 `SESSION_SECRET`，并保护好环境变量。
+   | Key | Value |
+   | --- | --- |
+   | `NODE_ENV` | `production` |
+   | `DATABASE_URL` | Neon 的 pooled connection string |
+   | `SESSION_SECRET` | 用 Render 的 Generate 按钮生成随机值 |
+   | `INITIAL_TEACHER_ID` | 首位教师注册要使用的学号 |
 
-注册账号默认是学生。教师可以在“成员管理”页面分配教师或学生身份。教师可通过“账号设置”修改自己的姓名和密码。数据库文件会保存在 `DB_FILE` 指定位置。
+   不要设置 `DB_FILE` 或 `PORT`。Render 会提供端口，PostgreSQL 数据存于 Neon。
+
+6. 部署完成后，首位教师用 `INITIAL_TEACHER_ID` 对应的学号注册。之后教师可在“成员管理”中设置其他人的身份。
+
+Neon Free 当前每个项目提供 1 GB 数据存储和每月 100 CU-hours 计算额度；Render Free 服务闲置 15 分钟后会休眠，下一次打开会唤醒。免费额度和限制会变化，请以服务商控制台显示为准。
+
+## 本地开发
+
+需要 Node.js 20 或更新版本、Neon PostgreSQL 项目和连接串。在根目录复制 `.env.example` 为 `.env`，设置 `DATABASE_URL`、`SESSION_SECRET` 和 `INITIAL_TEACHER_ID`，然后运行：
+
+```sh
+npm install
+npm start
+```
+
+线上服务会从空数据库开始；本地 `database.db` 不会迁移或上传。注册账号默认是学生。教师可以在“成员管理”中调整身份，也能在“账号设置”修改姓名和密码。
