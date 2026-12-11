@@ -1,10 +1,10 @@
 # WebDev Club
 
-学校 Web Dev 课外小组的学习与活动空间。学生可以查看公告和课业、提交作品、查看评分并联系组员；教师可以发布公告和课业、评分及管理成员身份。所有账号都能在“账号设置”验证当前密码后修改姓名和密码。
+学校 Web Dev 课外小组的学习与活动空间。学生可以查看公告、参加活动、提交课业、查看评分并联系组员；教师可以发布公告和活动、管理报名及出席、发布课业、评分和管理成员身份。账号资料与登录会话均保存在 PostgreSQL；所有账号都能验证当前密码后修改姓名和密码。
 
 ## 免费部署（Render + Neon）
 
-GitHub 保存代码，Render 免费 Web Service 运行 Node.js，Neon 免费 PostgreSQL 保存账号和网站内容。免费 Render 服务闲置后会休眠，唤醒需要一点时间；数据库单独保存在 Neon。
+GitHub 保存代码，Render 免费 Web Service 运行 Node.js，Neon 免费 PostgreSQL 保存账号、网站内容和登录会话。免费 Render 服务闲置后会休眠，唤醒需要一点时间；登录状态保存在 Neon，服务重启后仍可继续使用。
 
 1. 在 [Neon](https://neon.com/) 创建 PostgreSQL 项目，建议选离学校较近的区域。
 2. 在 Neon 项目的连接详情中复制 PostgreSQL **pooled connection string**。连接串是密钥，不要贴进 GitHub 或聊天。

@@ -11,18 +11,49 @@ const sessionSecret = process.env.SESSION_SECRET || (process.env.NODE_ENV === 'p
 if (!sessionSecret) throw new Error('Set SESSION_SECRET before starting in production.');
 if (!process.env.DATABASE_URL) throw new Error('Set DATABASE_URL to a PostgreSQL connection string.');
 
+const databaseUrl = new URL(process.env.DATABASE_URL);
+if (databaseUrl.searchParams.get('sslmode') === 'require') databaseUrl.searchParams.set('sslmode', 'verify-full');
+
 const pool = new Pool({
-  connectionString: process.env.DATABASE_URL,
+  connectionString: databaseUrl.toString(),
   max: 3,
   idleTimeoutMillis: 30000,
   connectionTimeoutMillis: 15000
 });
+
+class PgSessionStore extends session.Store {
+  async get(sid, callback) {
+    try {
+      const { rows } = await pool.query('SELECT sess FROM web_sessions WHERE sid=$1 AND expire > NOW()', [sid]);
+      callback(null, rows[0]?.sess || null);
+    } catch (error) { callback(error); }
+  }
+  async set(sid, sess, callback = () => {}) {
+    try {
+      const expires = sess.cookie?.expires ? new Date(sess.cookie.expires) : new Date(Date.now() + (Number(sess.cookie?.maxAge) || 7 * 24 * 60 * 60 * 1000));
+      await pool.query('INSERT INTO web_sessions (sid,sess,expire) VALUES ($1,$2,$3) ON CONFLICT (sid) DO UPDATE SET sess=EXCLUDED.sess, expire=EXCLUDED.expire', [sid, JSON.stringify(sess), expires]);
+      callback(null);
+    } catch (error) { callback(error); }
+  }
+  async touch(sid, sess, callback = () => {}) {
+    try {
+      const expires = sess.cookie?.expires ? new Date(sess.cookie.expires) : new Date(Date.now() + (Number(sess.cookie?.maxAge) || 7 * 24 * 60 * 60 * 1000));
+      await pool.query('UPDATE web_sessions SET expire=$2 WHERE sid=$1', [sid, expires]);
+      callback(null);
+    } catch (error) { callback(error); }
+  }
+  async destroy(sid, callback = () => {}) {
+    try { await pool.query('DELETE FROM web_sessions WHERE sid=$1', [sid]); callback(null); }
+    catch (error) { callback(error); }
+  }
+}
 
 app.set('trust proxy', 1);
 app.use(express.json({ limit: '32kb' }));
 app.use(express.urlencoded({ extended: false, limit: '32kb' }));
 app.use(session({
   secret: sessionSecret,
+  store: new PgSessionStore(),
   resave: false,
   saveUninitialized: false,
   cookie: { httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production', maxAge: 7 * 24 * 60 * 60 * 1000 }
@@ -30,6 +61,13 @@ app.use(session({
 app.use(express.static(path.join(__dirname, 'public')));
 
 async function initializeDatabase() {
+  await pool.query(`CREATE TABLE IF NOT EXISTS web_sessions (
+    sid TEXT PRIMARY KEY,
+    sess JSONB NOT NULL,
+    expire TIMESTAMPTZ NOT NULL
+  )`);
+  await pool.query('CREATE INDEX IF NOT EXISTS web_sessions_expire_idx ON web_sessions(expire)');
+  await pool.query('DELETE FROM web_sessions WHERE expire <= NOW()');
   await pool.query(`CREATE TABLE IF NOT EXISTS users (
     id SERIAL PRIMARY KEY,
     student_id TEXT NOT NULL UNIQUE,
@@ -54,6 +92,23 @@ async function initializeDatabase() {
     due_date TIMESTAMPTZ NOT NULL,
     creator_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`);
+  await pool.query(`CREATE TABLE IF NOT EXISTS events (
+    id SERIAL PRIMARY KEY,
+    title TEXT NOT NULL,
+    description TEXT,
+    starts_at TIMESTAMPTZ NOT NULL,
+    location TEXT NOT NULL DEFAULT '',
+    creator_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`);
+  await pool.query(`CREATE TABLE IF NOT EXISTS event_participants (
+    event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    registered BOOLEAN NOT NULL DEFAULT TRUE,
+    attended BOOLEAN NOT NULL DEFAULT FALSE,
+    registered_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY(event_id,user_id)
   )`);
   await pool.query(`CREATE TABLE IF NOT EXISTS submissions (
     id SERIAL PRIMARY KEY,
@@ -168,6 +223,46 @@ app.post('/api/assignments', requireTeacher, asyncRoute(async (req, res) => {
   if (!title || !due_date || Number.isNaN(Date.parse(due_date))) return fail(res, 400, '请填写标题和有效的截止时间');
   const { rows } = await pool.query('INSERT INTO assignments (title,description,due_date,creator_id) VALUES ($1,$2,$3,$4) RETURNING id', [title, description, new Date(due_date), req.session.user.id]);
   res.status(201).json(rows[0]);
+}));
+app.get('/api/events', requireLogin, asyncRoute(async (req, res) => {
+  const { rows } = await pool.query(`SELECT e.*, users.full_name AS teacher_name,
+    (SELECT COUNT(*)::int FROM event_participants ep WHERE ep.event_id=e.id AND ep.registered=TRUE) AS attendee_count,
+    COALESCE((SELECT ep.registered FROM event_participants ep WHERE ep.event_id=e.id AND ep.user_id=$1),FALSE) AS registered
+    FROM events e LEFT JOIN users ON e.creator_id=users.id ORDER BY e.starts_at ASC`, [req.session.user.id]);
+  res.json(rows);
+}));
+app.post('/api/events', requireTeacher, asyncRoute(async (req, res) => {
+  const title = text(req.body.title, 120), description = text(req.body.description, 3000);
+  const location = text(req.body.location, 160), starts_at = text(req.body.starts_at, 40);
+  if (!title || !starts_at || Number.isNaN(Date.parse(starts_at))) return fail(res, 400, '请填写活动名称和有效的活动时间');
+  const { rows } = await pool.query('INSERT INTO events (title,description,starts_at,location,creator_id) VALUES ($1,$2,$3,$4,$5) RETURNING id', [title, description, new Date(starts_at), location, req.session.user.id]);
+  res.status(201).json(rows[0]);
+}));
+app.post('/api/events/:eventId/rsvp', requireLogin, asyncRoute(async (req, res) => {
+  const eventId = Number(req.params.eventId), registered = req.body.registered;
+  if (!Number.isInteger(eventId) || typeof registered !== 'boolean') return fail(res, 400, '活动报名资料无效');
+  const { rows: events } = await pool.query('SELECT starts_at FROM events WHERE id=$1', [eventId]);
+  if (!events[0]) return fail(res, 404, '找不到这个活动');
+  if (new Date(events[0].starts_at).getTime() <= Date.now()) return fail(res, 400, '活动开始后不能再修改报名');
+  await pool.query(`INSERT INTO event_participants (event_id,user_id,registered,attended) VALUES ($1,$2,$3,FALSE)
+    ON CONFLICT(event_id,user_id) DO UPDATE SET registered=EXCLUDED.registered,
+      attended=CASE WHEN EXCLUDED.registered THEN event_participants.attended ELSE FALSE END`, [eventId, req.session.user.id, registered]);
+  res.json({ ok: true, registered });
+}));
+app.get('/api/events/:eventId/participants', requireTeacher, asyncRoute(async (req, res) => {
+  const eventId = Number(req.params.eventId);
+  if (!Number.isInteger(eventId)) return fail(res, 400, '活动编号无效');
+  const { rows } = await pool.query(`SELECT users.id AS user_id,users.full_name,users.student_id,ep.attended
+    FROM event_participants ep JOIN users ON users.id=ep.user_id
+    WHERE ep.event_id=$1 AND ep.registered=TRUE ORDER BY users.full_name`, [eventId]);
+  res.json(rows);
+}));
+app.post('/api/events/:eventId/attendance', requireTeacher, asyncRoute(async (req, res) => {
+  const eventId = Number(req.params.eventId), userId = Number(req.body.user_id), attended = req.body.attended;
+  if (!Number.isInteger(eventId) || !Number.isInteger(userId) || typeof attended !== 'boolean') return fail(res, 400, '出席资料无效');
+  const result = await pool.query('UPDATE event_participants SET attended=$1 WHERE event_id=$2 AND user_id=$3 AND registered=TRUE', [attended, eventId, userId]);
+  if (!result.rowCount) return fail(res, 404, '找不到这位报名成员');
+  res.json({ ok: true });
 }));
 app.get('/api/submissions/:aid', requireLogin, asyncRoute(async (req, res) => {
   if (req.session.user.role === 'teacher') {

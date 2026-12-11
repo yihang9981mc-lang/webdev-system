@@ -1,0 +1,10 @@
+.event-grid{grid-template-columns:repeat(auto-fit,minmax(280px,1fr))}
+.event-description{margin:14px 0;color:#536159;line-height:1.65;white-space:pre-wrap}
+.event-actions{justify-content:space-between;margin-top:15px;padding-top:13px;border-top:1px solid var(--line)}
+.attendee-details{margin-top:14px;border-top:1px solid var(--line);padding-top:12px}
+.attendee-details summary{cursor:pointer;color:var(--green);font-size:13px;font-weight:700}
+.attendee-list{margin-top:8px}
+.attendance-row{display:flex;align-items:center;gap:10px;margin:0;padding:10px 2px;border-bottom:1px solid var(--line);font-weight:500}
+.attendance-row input{width:auto;margin:0;accent-color:var(--green)}
+.attendance-row span:first-of-type{flex:1}
+.attendance-row small{display:block;color:var(--muted);font-size:11px;margin-top:3px}
