@@ -1,0 +1,19 @@
+.task-grid{grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr))}
+.action-row,.dialog-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+button.danger{background:#fff0ed;color:#b74330}
+.editor-dialog{border:1px solid var(--line);border-radius:18px;padding:24px;width:min(520px,92vw);color:inherit}
+.editor-dialog::backdrop{background:#17231f66}
+.dialog-actions{justify-content:flex-end}
+.calendar-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));border-top:1px solid var(--line);border-left:1px solid var(--line)}
+.calendar-day,.calendar-label{border-right:1px solid var(--line);border-bottom:1px solid var(--line);padding:8px;overflow-wrap:anywhere}
+.calendar-day{min-height:92px}
+.calendar-day.blank{background:#f6f8f6}
+.calendar-label{text-align:center;color:var(--muted);font-size:12px}
+.calendar-entry{display:block;margin-top:5px;padding:4px 6px;background:var(--mint);border-radius:6px;font-size:12px}
+.sidebar nav{overflow-y:auto}
+@media(max-width:700px){
+  .sidebar nav{overflow-x:auto;justify-content:flex-start;gap:4px}
+  .nav-link{flex-shrink:0}
+  .calendar-day{min-height:60px;padding:3px;font-size:11px}
+  .calendar-entry{font-size:9px;padding:2px}
+}

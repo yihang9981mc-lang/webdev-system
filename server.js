@@ -98,6 +98,7 @@ async function initializeDatabase() {
     creator_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`);
+  await pool.query('ALTER TABLE notices ADD COLUMN IF NOT EXISTS pinned BOOLEAN NOT NULL DEFAULT FALSE');
   await pool.query(`CREATE TABLE IF NOT EXISTS assignments (
     id SERIAL PRIMARY KEY,
     title TEXT NOT NULL,
@@ -154,6 +155,8 @@ const requireLogin = asyncRoute(async (req, res, next) => {
   next();
 });
 const requireTeacher = (req, res, next) => requireLogin(req, res, () => req.session.user.role === 'teacher' ? next() : fail(res, 403, '需要教师权限'));
+const activityManager = (req, res, next) => requireLogin(req, res, () =>
+  ['teacher', 'group_leader'].includes(req.session.user.role) ? next() : fail(res, 403, '需要教师或组长身份'));
 
 app.get('/healthz', (req, res) => res.json({ ok: true }));
 app.post('/register', asyncRoute(async (req, res) => {
@@ -203,7 +206,7 @@ app.post('/api/account', requireLogin, asyncRoute(async (req, res) => {
 
 app.get('/api/notices', requireLogin, asyncRoute(async (req, res) => {
   const where = req.session.user.role === 'teacher' ? '' : "WHERE notices.scope = 'all'";
-  const { rows } = await pool.query(`SELECT notices.*, users.full_name AS creator_name FROM notices LEFT JOIN users ON notices.creator_id=users.id ${where} ORDER BY notices.created_at DESC`);
+  const { rows } = await pool.query(`SELECT notices.*, users.full_name AS creator_name FROM notices LEFT JOIN users ON notices.creator_id=users.id ${where} ORDER BY notices.pinned DESC, notices.created_at DESC`);
   res.json(rows);
 }));
 app.post('/api/notices', requireTeacher, asyncRoute(async (req, res) => {
@@ -215,7 +218,7 @@ app.post('/api/notices', requireTeacher, asyncRoute(async (req, res) => {
 }));
 
 app.get('/api/assignments', requireLogin, asyncRoute(async (req, res) => {
-  const { rows } = await pool.query('SELECT assignments.*,users.full_name AS teacher_name,submissions.score AS my_score FROM assignments LEFT JOIN users ON assignments.creator_id=users.id LEFT JOIN submissions ON submissions.assignment_id=assignments.id AND submissions.user_id=$1 ORDER BY due_date ASC', [req.session.user.id]);
+  const { rows } = await pool.query('SELECT assignments.*,users.full_name AS teacher_name,submissions.score AS my_score,(submissions.id IS NOT NULL) AS submitted FROM assignments LEFT JOIN users ON assignments.creator_id=users.id LEFT JOIN submissions ON submissions.assignment_id=assignments.id AND submissions.user_id=$1 ORDER BY due_date ASC', [req.session.user.id]);
   res.json(rows);
 }));
 app.get('/api/assignments/:aid', requireLogin, asyncRoute(async (req, res) => {
@@ -254,7 +257,7 @@ app.post('/api/events/:eventId/rsvp', requireLogin, asyncRoute(async (req, res) 
       attended=CASE WHEN EXCLUDED.registered THEN event_participants.attended ELSE FALSE END`, [eventId, req.session.user.id, registered]);
   res.json({ ok: true, registered });
 }));
-app.get('/api/events/:eventId/participants', requireTeacher, asyncRoute(async (req, res) => {
+app.get('/api/events/:eventId/participants', activityManager, asyncRoute(async (req, res) => {
   const eventId = Number(req.params.eventId);
   if (!Number.isInteger(eventId)) return fail(res, 400, '活动编号无效');
   const { rows } = await pool.query(`SELECT users.id AS user_id,users.full_name,users.student_id,ep.attended
@@ -262,7 +265,7 @@ app.get('/api/events/:eventId/participants', requireTeacher, asyncRoute(async (r
     WHERE ep.event_id=$1 AND ep.registered=TRUE ORDER BY users.full_name`, [eventId]);
   res.json(rows);
 }));
-app.post('/api/events/:eventId/attendance', requireTeacher, asyncRoute(async (req, res) => {
+app.post('/api/events/:eventId/attendance', activityManager, asyncRoute(async (req, res) => {
   const eventId = Number(req.params.eventId), userId = Number(req.body.user_id), attended = req.body.attended;
   if (!Number.isInteger(eventId) || !Number.isInteger(userId) || typeof attended !== 'boolean') return fail(res, 400, '出席资料无效');
   const result = await pool.query('UPDATE event_participants SET attended=$1 WHERE event_id=$2 AND user_id=$3 AND registered=TRUE', [attended, eventId, userId]);
@@ -310,6 +313,8 @@ app.post('/api/admin/set-role', requireTeacher, asyncRoute(async (req, res) => {
   if (!result.rowCount) return fail(res, 404, '找不到成员');
   res.json({ ok: true });
 }));
+
+require('./features')(app, { pool, requireLogin, requireTeacher, activityManager, asyncRoute, fail, text });
 
 app.use((err, req, res, next) => {
   console.error(err);
