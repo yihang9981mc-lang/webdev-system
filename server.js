@@ -73,12 +73,23 @@ async function initializeDatabase() {
     student_id TEXT NOT NULL UNIQUE,
     full_name TEXT NOT NULL,
     password_hash TEXT NOT NULL,
-    role TEXT NOT NULL DEFAULT 'student' CHECK (role IN ('student','teacher','former_teacher')),
+    role TEXT NOT NULL DEFAULT 'student' CHECK (role IN ('student','teacher','group_leader','beta_tester')),
     is_active BOOLEAN NOT NULL DEFAULT TRUE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`);
-  await pool.query('ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check');
-  await pool.query("ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN ('student','teacher','former_teacher'))");
+  const roleClient = await pool.connect();
+  try {
+    await roleClient.query('BEGIN');
+    await roleClient.query('ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check');
+    await roleClient.query("UPDATE users SET role='beta_tester' WHERE role='former_teacher'");
+    await roleClient.query("ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN ('student','teacher','group_leader','beta_tester'))");
+    await roleClient.query('COMMIT');
+  } catch (error) {
+    await roleClient.query('ROLLBACK');
+    throw error;
+  } finally {
+    roleClient.release();
+  }
   await pool.query(`CREATE TABLE IF NOT EXISTS notices (
     id SERIAL PRIMARY KEY,
     title TEXT NOT NULL,
@@ -296,7 +307,7 @@ app.post('/api/score', requireTeacher, asyncRoute(async (req, res) => {
 }));
 
 app.get('/api/users', requireLogin, asyncRoute(async (req, res) => {
-  const { rows } = await pool.query("SELECT id,full_name,student_id,role FROM users WHERE is_active=TRUE ORDER BY CASE role WHEN 'teacher' THEN 1 WHEN 'former_teacher' THEN 2 ELSE 3 END,full_name");
+  const { rows } = await pool.query("SELECT id,full_name,student_id,role FROM users WHERE is_active=TRUE ORDER BY CASE role WHEN 'teacher' THEN 1 WHEN 'group_leader' THEN 2 WHEN 'beta_tester' THEN 3 ELSE 4 END,full_name");
   res.json(rows);
 }));
 app.get('/api/chat/:otherId', requireLogin, asyncRoute(async (req, res) => {
@@ -314,12 +325,12 @@ app.post('/api/chat', requireLogin, asyncRoute(async (req, res) => {
   res.status(201).json(rows[0]);
 }));
 app.get('/api/admin/users', requireTeacher, asyncRoute(async (req, res) => {
-  const { rows } = await pool.query("SELECT id,full_name,student_id,role FROM users WHERE is_active=TRUE ORDER BY CASE role WHEN 'teacher' THEN 1 WHEN 'former_teacher' THEN 2 ELSE 3 END,full_name");
+  const { rows } = await pool.query("SELECT id,full_name,student_id,role FROM users WHERE is_active=TRUE ORDER BY CASE role WHEN 'teacher' THEN 1 WHEN 'group_leader' THEN 2 WHEN 'beta_tester' THEN 3 ELSE 4 END,full_name");
   res.json(rows);
 }));
 app.post('/api/admin/set-role', requireTeacher, asyncRoute(async (req, res) => {
   const user_id = Number(req.body.user_id), role = req.body.role;
-  if (!Number.isInteger(user_id) || !['student','teacher','former_teacher'].includes(role)) return fail(res, 400, '身份资料无效');
+  if (!Number.isInteger(user_id) || !['student','teacher','group_leader','beta_tester'].includes(role)) return fail(res, 400, '身份资料无效');
   if (user_id === req.session.user.id && role !== 'teacher') return fail(res, 400, '不能移除自己的教师身份');
   const result = await pool.query('UPDATE users SET role=$1 WHERE id=$2', [role, user_id]);
   if (!result.rowCount) return fail(res, 404, '找不到成员');
