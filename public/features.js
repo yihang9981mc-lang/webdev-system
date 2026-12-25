@@ -86,19 +86,6 @@ notices = async function(me) {
     try { await post(`/api/notices/${el.dataset.id}/delete`, {}); toast('公告已删除'); notices(me); } catch (err) { toast(err.message); }
   });
 };
-async function grades(me) {
-  const data = await get('/api/grades');
-  shell(me, `<div class="page-head"><h1>我的成绩</h1><p>平均分仅计算已评分的课业。</p></div><section class="grid stats"><div class="stat"><span>平均分</span><strong>${data.average ?? '?'}/100</strong></div><div class="stat"><span>已评分</span><strong>${data.graded}</strong></div></section>
-    <section class="panel"><h2>成绩记录</h2>${data.assignments.length ? data.assignments.map(a => `<article class="item"><div class="row" style="justify-content:space-between"><h3>${esc(a.title)}</h3><span class="pill">${a.score ?? '?'}/100</span></div><div class="meta">${a.submit_time ? (a.score === null?'已提交，等待评分':'已评分') : '尚未提交'} · 截止 ${date(a.due_date)}</div></article>`).join('') : empty('暂无课业')}</section>`);
-  if (me.role === 'teacher') {
-    const members = await get('/api/class-grades');
-    const panel = document.createElement('section');
-    panel.className = 'panel';
-    panel.style.marginTop = '18px';
-    panel.innerHTML = `<h2>成员成绩统计</h2><div class="table-wrap"><table><thead><tr><th>姓名</th><th>学号</th><th>已评分</th><th>平均分</th></tr></thead><tbody>${members.map(m=>`<tr><td>${esc(m.full_name)}</td><td>${esc(m.student_id)}</td><td>${m.graded}</td><td>${m.average ?? '?'}/100</td></tr>`).join('')}</tbody></table></div>`;
-    document.querySelector('main').append(panel);
-  }
-}
 async function calendar(me) {
   const [tasks, events] = await Promise.all([get('/api/assignments'), get('/api/events')]);
   const entries = [...tasks.map(a => ({title:a.title, when:a.due_date, href:`/submit.html?aid=${a.id}`, type:'课业截止'})), ...events.map(e => ({title:e.title, when:e.starts_at, href:'/activities.html', type:'活动'}))];
