@@ -133,14 +133,6 @@ async function initializeDatabase() {
     is_late BOOLEAN NOT NULL DEFAULT FALSE,
     UNIQUE(assignment_id,user_id)
   )`);
-  await pool.query(`CREATE TABLE IF NOT EXISTS chat_messages (
-    id SERIAL PRIMARY KEY,
-    sender_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    receiver_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    content TEXT NOT NULL,
-    sent_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    is_read BOOLEAN NOT NULL DEFAULT FALSE
-  )`);
   if (process.env.INITIAL_TEACHER_ID) {
     await pool.query("UPDATE users SET role = 'teacher' WHERE student_id = $1", [process.env.INITIAL_TEACHER_ID]);
   }
@@ -306,24 +298,6 @@ app.post('/api/score', requireTeacher, asyncRoute(async (req, res) => {
   res.json({ ok: true });
 }));
 
-app.get('/api/users', requireLogin, asyncRoute(async (req, res) => {
-  const { rows } = await pool.query("SELECT id,full_name,student_id,role FROM users WHERE is_active=TRUE ORDER BY CASE role WHEN 'teacher' THEN 1 WHEN 'group_leader' THEN 2 WHEN 'beta_tester' THEN 3 ELSE 4 END,full_name");
-  res.json(rows);
-}));
-app.get('/api/chat/:otherId', requireLogin, asyncRoute(async (req, res) => {
-  const myId = req.session.user.id, otherId = Number(req.params.otherId);
-  if (!Number.isInteger(otherId) || otherId === myId) return fail(res, 400, '聊天对象无效');
-  const { rows } = await pool.query(`SELECT chat_messages.*,sender.full_name AS sender_name FROM chat_messages LEFT JOIN users sender ON chat_messages.sender_id=sender.id WHERE (sender_id=$1 AND receiver_id=$2) OR (sender_id=$2 AND receiver_id=$1) ORDER BY sent_at ASC LIMIT 500`, [myId, otherId]);
-  res.json(rows);
-}));
-app.post('/api/chat', requireLogin, asyncRoute(async (req, res) => {
-  const receiver_id = Number(req.body.receiver_id), content = text(req.body.content, 2000);
-  if (!Number.isInteger(receiver_id) || receiver_id === req.session.user.id || !content) return fail(res, 400, '请选择成员并输入消息');
-  const { rows: users } = await pool.query('SELECT id FROM users WHERE id=$1 AND is_active=TRUE', [receiver_id]);
-  if (!users[0]) return fail(res, 404, '找不到这个成员');
-  const { rows } = await pool.query('INSERT INTO chat_messages (sender_id,receiver_id,content) VALUES ($1,$2,$3) RETURNING id', [req.session.user.id, receiver_id, content]);
-  res.status(201).json(rows[0]);
-}));
 app.get('/api/admin/users', requireTeacher, asyncRoute(async (req, res) => {
   const { rows } = await pool.query("SELECT id,full_name,student_id,role FROM users WHERE is_active=TRUE ORDER BY CASE role WHEN 'teacher' THEN 1 WHEN 'group_leader' THEN 2 WHEN 'beta_tester' THEN 3 ELSE 4 END,full_name");
   res.json(rows);
