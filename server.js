@@ -215,7 +215,7 @@ app.post('/api/notices', requireTeacher, asyncRoute(async (req, res) => {
 }));
 
 app.get('/api/assignments', requireLogin, asyncRoute(async (req, res) => {
-  const { rows } = await pool.query('SELECT assignments.*,users.full_name AS teacher_name FROM assignments LEFT JOIN users ON assignments.creator_id=users.id ORDER BY due_date ASC');
+  const { rows } = await pool.query('SELECT assignments.*,users.full_name AS teacher_name,submissions.score AS my_score FROM assignments LEFT JOIN users ON assignments.creator_id=users.id LEFT JOIN submissions ON submissions.assignment_id=assignments.id AND submissions.user_id=$1 ORDER BY due_date ASC', [req.session.user.id]);
   res.json(rows);
 }));
 app.get('/api/assignments/:aid', requireLogin, asyncRoute(async (req, res) => {
